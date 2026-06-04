@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>示例地区事故模拟推演智能分析决策系统</title>
+  <link rel="stylesheet" href="/static/css/main.css">
+  <script type="text/javascript">
+    window._AMapSecurityConfig = { securityJsCode: '5313473a013c58bc92a9f04b1902860a' };
+  </script>
+  <script
+    src="https://webapi.amap.com/maps?v=2.0&key=fbb2d0fb38fa42040e3d4277ceb9ef8d&plugin=AMap.Geolocation,AMap.PlaceSearch"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <script src="https://unpkg.com/vue@3.3.8/dist/vue.global.prod.js"></script>
+  <script src="https://unpkg.com/echarts@5.4.3/dist/echarts.min.js"></script>
+</head>
+
+<body>
+  <div id="app">
+    <!-- ═══ 顶栏 ═══ -->
+    <div class="topbar">
+      <div class="logo">
+        <img src="/static/logo.png" alt="logo" style="width:28px;height:28px;object-fit:contain;" />
+        示例地区事故模拟推演智能分析决策系统
+      </div>
+      <div class="status-bar">
+        <span><span class="status-dot ok"></span>系统运行中</span>
+        <span>{{ currentTime }}</span>
+        <span>AI引擎: 示例地区</span>
+        <span>v1.0.0</span>
+      </div>
+    </div>
+
+    <!-- ═══ 主布局 ═══ -->
+    <div class="main-layout">
+
+      <!-- ── 左侧控制面板 ── -->
+      <div class="panel-left">
+
+        <!-- 3D场景 / 地图 切换 -->
+        <div class="card">
+          <div class="card-header"><span class="icon">🏗</span> 场景选择</div>
+          <div class="card-body">
+            <div class="form-row">
+              <label>场景模型</label>
+              <select v-model="sceneType" @change="switchScene">
+                <option v-for="s in sceneOptions" :value="s.value">{{ s.label }}</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>视图模式</label>
+              <div class="btn-group" style="flex:1">
+                <button class="btn" :class="{'btn-primary': viewMode==='3d'}" @click="setViewMode('3d')"
+                  style="min-width:0">3D场景</button>
+                <button class="btn" :class="{'btn-primary': viewMode==='map'}" @click="setViewMode('map')"
+                  style="min-width:0">地图选点</button>
+              </div>
+            </div>
+            <div v-if="selectedPoint"
+              style="margin-top:6px;padding:6px 8px;background:rgba(0,0,0,0.3);border:1px solid var(--border);border-radius:4px;font-size:11px;color:var(--cyan);font-family:var(--font-mono);">
+              选点坐标: ({{ selectedPoint.x }}, {{ selectedPoint.z }})
+            </div>
+            <div v-if="viewMode==='map' && mapCoord"
+              style="margin-top:6px;padding:6px 8px;background:rgba(0,0,0,0.3);border:1px solid var(--border);border-radius:4px;font-size:11px;color:var(--green);font-family:var(--font-mono);">
+              经纬度: {{ mapCoord.lng.toFixed(6) }}, {{ mapCoord.lat.toFixed(6) }}
+            </div>
+          </div>
+        </div>
+
+        <!-- 场景配置 -->
+        <div class="card">
+          <div class="card-header"><span class="icon">⚙</span> 事故参数</div>
+          <div class="card-body">
+            <div class="form-row">
+              <label>事故类型</label>
+              <select v-model="form.accident_type">
+                <option v-for="t in accidentTypes" :value="t.value">{{ t.label }}</option>
+              </select>
+            </div>
+            <div class="form-row" v-if="!isNuclearType">
+              <label>化学物质</label>
+              <select v-model="form.chemical">
+                <option v-for="c in chemicals" :value="c.id">{{ c.name_cn }}</option>
+              </select>
+            </div>
+            <div class="form-row" v-if="!isNuclearType">
+              <label>泄漏量(kg)</label>
+              <input type="number" v-model.number="form.leak_mass" min="1" max="1000000000" step="100">
+            </div>
+            <div class="form-row" v-if="!isNuclearType">
+              <label>储罐压力</label>
+              <input type="number" v-model.number="form.tank_pressure" min="101325" step="50000">
+            </div>
+            <div class="form-row" v-if="!isNuclearType">
+              <label>泄漏口径(m)</label>
+              <input type="number" v-model.number="form.leak_diameter" min="0.005" max="1" step="0.01">
+            </div>
+            <div class="form-row" v-if="isNuclearType">
+              <label>爆炸当量(kt TNT)</label>
+              <input type="number" v-model.number="form.yield_kt" min="0.1" max="1000000" step="1">
+            </div>
+            <div class="form-row" v-if="isNuclearType">
+              <label>爆高(m)</label>
+              <input type="number" v-model.number="form.burst_height" min="0" max="100000" step="50">
+            </div>
+            <div class="form-row" v-if="isNuclearType">
+              <label>爆炸方式</label>
+              <select v-model="form.burst_type">
+                <option v-for="b in burstTypeOptions" :value="b.value">{{ b.label }}</option>
+              </select>
+            </div>
+            <div class="form-row" v-if="isNuclearType">
+              <label>热透过系数</label>
+              <input type="number" v-model.number="form.thermal_visibility" min="0.1" max="1.5" step="0.05">
+            </div>
+          </div>
+        </div>
+
+        <!-- 环境参数 -->
+        <div class="card">
+          <div class="card-header"><span class="icon">🌤</span> 环境参数</div>
+          <div class="card-body">
+            <div class="form-row">
+              <label>天气类型</label>
+              <select v-model="form.weather_condition">
+                <option v-for="w in weatherOptions" :value="w.value">{{ w.label }}</option>
+              </select>
+            </div>
+            <div class="slider-row">
+              <label>风速(m/s)</label>
+              <input type="range" v-model.number="form.wind_speed" min="0" max="25" step="0.5">
+              <span class="val">{{ form.wind_speed }}</span>
+            </div>
+            <div class="form-row">
+              <label>风向(度)</label>
+              <input type="number" v-model.number="form.wind_direction" min="0" max="360" step="5">
+            </div>
+            <div class="form-row">
+              <label>大气稳定度</label>
+              <select v-model="form.atmospheric_stability">
+                <option v-for="s in stabilityOptions" :value="s">{{ s }}级</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>地面类型</label>
+              <select v-model="form.ground_type">
+                <option v-for="g in groundOptions" :value="g.value">{{ g.label }}</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>地形地貌</label>
+              <select v-model="form.terrain_type">
+                <option v-for="t in terrainOptions" :value="t.value">{{ t.label }}</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>环境温度(K)</label>
+              <input type="number" v-model.number="form.ambient_temp" min="220" max="330">
+            </div>
+            <div class="form-row">
+              <label>相对湿度(%)</label>
+              <input type="number" v-model.number="form.humidity" min="0" max="100" step="1">
+            </div>
+            <div class="form-row">
+              <label>云量(%)</label>
+              <input type="number" v-model.number="form.cloud_cover" min="0" max="100" step="1">
+            </div>
+            <div class="form-row">
+              <label>降水(mm/h)</label>
+              <input type="number" v-model.number="form.precipitation" min="0" max="500" step="1">
+            </div>
+            <div class="form-row">
+              <label>地形坡度(°)</label>
+              <input type="number" v-model.number="form.terrain_slope" min="0" max="90" step="1">
+            </div>
+            <div class="form-row">
+              <label>地表粗糙度(m)</label>
+              <input type="number" v-model.number="form.surface_roughness" min="0.01" max="5" step="0.05">
+            </div>
+            <div class="form-row" v-if="mapCoord && viewMode === 'map'">
+              <label style="flex: 1;">真实环境数据</label>
+              <div class="btn-group" style="flex: 1;">
+                <button class="btn btn-sm" @click="fetchRealWeather" :disabled="fetchingWeather">
+                  {{ fetchingWeather ? '获取中...' : '获取天气' }}
+                </button>
+                <button class="btn btn-sm" @click="fetchRealTerrain" :disabled="fetchingTerrain">
+                  {{ fetchingTerrain ? '获取中...' : '获取地形' }}
+                </button>
+                <button class="btn btn-sm" @click="fetchAllEnvironment" :disabled="fetchingWeather || fetchingTerrain">
+                  {{ (fetchingWeather || fetchingTerrain) ? '获取中...' : '获取全部' }}
+                </button>
+              </div>
+            </div>
+
+            <div class="form-row" v-if="viewMode === 'map'"
+              style="flex-direction:column; align-items:flex-start; gap:8px;">
+              <div style="display:flex; justify-content:space-between; width:100%; align-items:center;">
+                <label style="color:var(--cyan); font-size:12px; font-weight:600; letter-spacing:.5px;">🗂 AOI
+                  兴趣点</label>
+                <div style="display:flex; align-items:center; gap:5px;">
+                  <span style="color:var(--text-dim); font-size:11px;">检索半径(m)</span>
+                  <input type="number" v-model.number="aoiConfig.radius" min="500" max="20000" step="500"
+                    style="width:60px; padding:2px 4px; font-size:11px;">
+                </div>
+              </div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; width:100%;">
+                <label v-for="(cfg, key) in aoiConfig" :key="key"
+                  style="display:flex; align-items:center; gap:6px; padding:5px 8px; border-radius:6px; cursor:pointer; transition:background .2s;"
+                  :style="cfg.enabled ? { background: cfg.color + '22', border: '1px solid ' + cfg.color } : { background:'rgba(255,255,255,0.04)', border:'1px solid rgba(255,255,255,0.1)' }">
+                  <input type="checkbox" v-model="cfg.enabled" style="display:none;">
+                  <span style="font-size:16px; line-height:1;">{{ cfg.icon }}</span>
+                  <span style="font-size:11px; flex:1; white-space:nowrap;"
+                    :style="cfg.enabled ? { color: cfg.color, fontWeight:600 } : { color:'var(--text-dim)' }">{{
+                    cfg.label }}</span>
+                  <span style="width:8px;height:8px; border-radius:50%; flex-shrink:0;"
+                    :style="{ background: cfg.enabled ? cfg.color : 'rgba(255,255,255,0.15)' }"></span>
+                </label>
+              </div>
+              <div style="color:var(--text-dim); font-size:10px; line-height:1.4;">
+                勾选后执行模拟，将在影响范围内落图显示感兴趣点并标注距离。鼠标悬停标点查看详情。</div>
+            </div>
+
+            <div class="form-row">
+              <label>模拟时长(s)</label>
+              <input type="number" v-model.number="form.duration" min="60" max="3600" step="60">
+            </div>
+          </div>
+        </div>
+
+        <!-- 操作按钮 -->
+        <div class="card">
+          <div class="card-header"><span class="icon">▶</span> 操作控制</div>
+          <div class="card-body">
+            <div class="btn-group">
+              <button class="btn btn-primary" @click="runSimulation" :disabled="simLoading">
+                {{ simLoading ? '计算中...' : '▶ 开始模拟' }}
+              </button>
+              <button class="btn btn-danger" @click="stopSimulation" :disabled="!simRunning">
+                ⏹ 停止
+              </button>
+            </div>
+            <div class="btn-group" style="margin-top:8px">
+              <button class="btn" @click="resetSimulation">↺ 重置场景</button>
+              <button class="btn btn-ai" @click="runAI" :disabled="aiLoading">
+                {{ aiLoading ? '分析中...' : '🤖 AI智能分析' }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── 中央 3D 视口 / 地图 ── -->
+      <div class="viewport">
+        <div id="three-canvas" v-show="viewMode==='3d'"></div>
+        <div id="map-container" v-show="viewMode==='map'" style="width:100%;height:100%;"></div>
+
+        <!-- 场景控制 / HUD叠加层 -->
+        <div class="hud-overlay">
+          <div class="hud-tl">
+            <div class="hud-badge">风险等级: <span class="risk-tag" :class="riskClass">{{ riskLevel }}</span></div>
+            <div class="hud-badge" style="margin-top:6px" v-if="selectedPoint">
+              事故点: <span class="val">({{ selectedPoint.x }}, {{ selectedPoint.z }})</span>
+            </div>
+          </div>
+          <div class="hud-tr">
+            <div class="hud-badge" v-if="simResult">
+              死亡半径: <span class="val">{{ fmt(simResult.death_radius) }}m</span>
+            </div>
+            <div class="hud-badge" style="margin-top:6px">
+              场景: <span class="val">{{ currentSceneLabel }}</span>
+            </div>
+          </div>
+          <div class="hud-bl">
+            <div class="hud-badge">
+              模拟状态: <span class="val">{{ simRunning ? '运行中' : '就绪' }}</span>
+            </div>
+            <div class="hud-badge" style="margin-top:6px">
+              提示: <span class="val">点击场景选择事故源点</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- ── 地图专属悬浮环境面板 HUD ── -->
+        <div class="map-env-hud" v-if="viewMode==='map'">
+          <div class="hud-title"><span class="icon">🛰</span> 当前挂载环境参数</div>
+          <div class="env-hud-grid">
+            <div class="hud-item" title="当前外部风速(m/s)"><span class="icon">🌬️</span> <span class="lbl"
+                style="color:var(--text-dim);margin-right:4px">风速</span> <b>{{ form.wind_speed }} m/s</b></div>
+            <div class="hud-item" title="风向度数(0正北)"><span class="icon">🧭</span> <span class="lbl"
+                style="color:var(--text-dim);margin-right:4px">风向</span> <b>{{ form.wind_direction }}°</b></div>
+            <div class="hud-item" title="环境气温"><span class="icon">🌡️</span> <span class="lbl"
+                style="color:var(--text-dim);margin-right:4px">气温</span> <b>{{ (form.ambient_temp - 273.15).toFixed(1)
+                }}°C</b></div>
+            <div class="hud-item" title="微观地形地貌"><span class="icon">⛰️</span> <span class="lbl"
+                style="color:var(--text-dim);margin-right:4px">地貌</span> <b>{{ displayTerrainType }}</b></div>
+          </div>
+          <button onclick="window._mapLocateMe && window._mapLocateMe()"
+            style="margin-top:8px; width:100%; padding:5px 0; font-size:11px; cursor:pointer; background:rgba(0,210,255,0.12); border:1px solid rgba(0,210,255,0.35); color:#00d2ff; border-radius:5px; letter-spacing:.5px;"
+            onmouseover="this.style.background='rgba(0,210,255,0.25)'"
+            onmouseout="this.style.background='rgba(0,210,255,0.12)'">📍 定位到当前位置</button>
+        </div>
+
+        <!-- 加载遮罩 -->
+        <div v-if="aiLoading || simLoading" class="loading-mask">
+          <div class="spinner"></div>
+          <div style="color:var(--cyan);font-weight:600;letter-spacing:1px;margin-top:10px;">
+            {{ aiLoading ? '示例地区正在解析态势并生成预案...' : '物理引擎推演计算中...' }}
+          </div>
+        </div>
+
+      </div>
+
+      <!-- ── 真实环境数据反馈弹窗 (Modal) ── -->
+      <div v-if="envModal.visible" class="env-modal-mask">
+        <div class="env-modal-content">
+          <div class="env-modal-header">
+            <span>🌐 真实环境数据获取成功</span>
+            <button class="env-modal-close" @click="envModal.visible = false">×</button>
+          </div>
+          <div class="env-modal-body">
+            <div class="env-desc">来自地图选点的真实环境数据已经挂载到推演引擎中，它将深度参与下一次物理仿真与气象扩散计算：</div>
+
+            <div class="env-location-box" v-if="envModal.lng && envModal.lat">
+              <div class="env-loc-row">
+                <span class="env-icon">📍</span>
+                <span class="env-label">经纬度:</span>
+                <b class="env-val">{{ envModal.lng.toFixed(6) }}, {{ envModal.lat.toFixed(6) }}</b>
+              </div>
+              <div class="env-loc-row" v-if="envModal.address">
+                <span class="env-icon">🗺️</span>
+                <span class="env-label">地理位置:</span>
+                <b class="env-val">{{ envModal.address }}</b>
+              </div>
+            </div>
+
+            <div class="env-grid" v-if="envModal.type === 'weather' || envModal.type === 'all'">
+              <div class="env-item"><span class="env-icon">🌬️</span> <span class="env-label">风速</span> <b
+                  class="env-val">{{ form.wind_speed }} m/s</b></div>
+              <div class="env-item"><span class="env-icon">🧭</span> <span class="env-label">风向</span> <b
+                  class="env-val">{{
+                  form.wind_direction }}°</b></div>
+              <div class="env-item"><span class="env-icon">🌡️</span> <span class="env-label">温度</span> <b
+                  class="env-val">{{ (form.ambient_temp - 273.15).toFixed(1) }} °C</b></div>
+              <div class="env-item"><span class="env-icon">💧</span> <span class="env-label">湿度</span> <b
+                  class="env-val">{{
+                  form.humidity }} %</b></div>
+            </div>
+
+            <div class="env-grid mt-10" v-if="envModal.type === 'terrain' || envModal.type === 'all'">
+              <div class="env-item"><span class="env-icon">⛰️</span> <span class="env-label">地形</span> <b
+                  class="env-val">{{
+                  form.terrain_type }}</b></div>
+              <div class="env-item"><span class="env-icon">📉</span> <span class="env-label">坡度</span> <b
+                  class="env-val">{{
+                  form.terrain_slope }} °</b></div>
+              <div class="env-item"><span class="env-icon">🏢</span> <span class="env-label">地表类型</span> <b
+                  class="env-val">{{ form.ground_type }}</b></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="footer-bar">
+        <span>事故模拟推演智能分析决策系统 v1.0 | 基于 AQ/T 3046-2013 标准</span>
+        <span>3D引擎: Three.js | AI引擎: 示例地区</span>
+      </div>
+
+      <!-- ── 右侧数据面板 ── -->
+      <div class="panel-right">
+
+        <!-- 模拟结果 -->
+        <div class="card">
+          <div class="card-header"><span class="icon">📊</span> 模拟结果</div>
+          <div class="card-body">
+            <div v-if="simResult" class="data-grid">
+              <div class="data-item danger">
+                <div class="label">死亡半径</div>
+                <div class="value">{{ fmt(simResult.death_radius) }}</div>
+                <div class="unit">m</div>
+              </div>
+              <div class="data-item warn">
+                <div class="label">重伤半径</div>
+                <div class="value">{{ fmt(simResult.serious_injury_radius) }}</div>
+                <div class="unit">m</div>
+              </div>
+              <div class="data-item">
+                <div class="label">轻伤半径</div>
+                <div class="value">{{ fmt(simResult.minor_injury_radius) }}</div>
+                <div class="unit">m</div>
+              </div>
+              <div class="data-item">
+                <div class="label">财产损失</div>
+                <div class="value">{{ fmt(simResult.property_damage_radius) }}</div>
+                <div class="unit">m</div>
+              </div>
+              <div class="data-item" v-if="simResult.flame_height">
+                <div class="label">火焰高度</div>
+                <div class="value">{{ fmt(simResult.flame_height) }}</div>
+                <div class="unit">m</div>
+              </div>
+              <div class="data-item" v-if="simResult.pool_diameter">
+                <div class="label">池直径</div>
+                <div class="value">{{ fmt(simResult.pool_diameter) }}</div>
+                <div class="unit">m</div>
+              </div>
+              <div class="data-item" v-if="simResult.fireball_diameter">
+                <div class="label">火球直径</div>
+                <div class="value">{{ fmt(simResult.fireball_diameter) }}</div>
+                <div class="unit">m</div>
+              </div>
+              <div class="data-item" v-if="simResult.flame_length">
+                <div class="label">火焰长度</div>
+                <div class="value">{{ fmt(simResult.flame_length) }}</div>
+                <div class="unit">m</div>
+              </div>
+              <div class="data-item" v-if="simResult.yield_kt">
+                <div class="label">爆炸当量</div>
+                <div class="value">{{ fmt(simResult.yield_kt, 0) }}</div>
+                <div class="unit">kt</div>
+              </div>
+              <div class="data-item" v-if="simResult.burst_height_m">
+                <div class="label">爆高</div>
+                <div class="value">{{ fmt(simResult.burst_height_m, 0) }}</div>
+                <div class="unit">m</div>
+              </div>
+              <div class="data-item" v-if="simResult.tnt_equivalent_kg">
+                <div class="label">TNT当量</div>
+                <div class="value">{{ fmt(simResult.tnt_equivalent_kg, 0) }}</div>
+                <div class="unit">kg</div>
+              </div>
+              <div class="data-item" v-if="simResult.fallout_radius">
+                <div class="label">沉降影响</div>
+                <div class="value">{{ fmt(simResult.fallout_radius, 0) }}</div>
+                <div class="unit">m</div>
+              </div>
+            </div>
+            <div v-else style="color:var(--text-dim);font-size:13px;text-align:center;padding:20px 0;">
+              请配置参数后点击「开始模拟」
+            </div>
+          </div>
+        </div>
+
+        <!-- 计算理论依据 -->
+        <div class="card" v-if="simResult">
+          <div class="card-header"><span class="icon">📐</span> 计算理论依据白盒化</div>
+          <div class="card-body" style="font-size: 11px; color: #94a3b8; line-height: 1.6;">
+            <!-- 池火灾 -->
+            <div v-if="form.accident_type === 'pool_fire'">
+              <b>模型原理:</b> TNO 固相火焰辐射模型 (参照 AQ/T 3046-2013)<br>
+              <b>核心公式:</b> <code>q = (E * F * τ) / (4 * π * x²)</code><br>
+              <b>代入系数:</b>
+              燃烧热 Hc = {{ activeChemHeat }} kJ/kg,
+              燃烧速率 m = {{ activeChemBurnRate }} kg/(m²·s),
+              实时风压抑制因子 Kd = {{ metFactors.windDrop }}
+            </div>
+            <!-- 喷射火 -->
+            <div v-else-if="form.accident_type === 'jet_fire'">
+              <b>模型原理:</b> API 521 柱面喷射火模型<br>
+              <b>核心公式:</b> <code>L = 0.235 * M^(0.4)</code> (火焰长度L, 质量流率M)<br>
+              <b>代入系数:</b>
+              孔径 D = {{ form.leak_diameter }} m,
+              罐压 P = {{ (form.tank_pressure/1000).toFixed(0) }} kPa
+            </div>
+            <!-- VCE -->
+            <div v-else-if="form.accident_type === 'vce'">
+              <b>模型原理:</b> TNT 当量法 / 爆炸超压衰减扩散 (TNT Equivalent Method)<br>
+              <b>核心公式:</b> <code>W_tnt = (α * W * Hc) / H_tnt</code><br>
+              <b>代入系数:</b>
+              蒸气云爆炸产额系数 α = 0.04,
+              泄漏质量 W = {{ form.leak_mass }} kg
+            </div>
+            <!-- BLEVE -->
+            <div v-else-if="form.accident_type === 'bleve'">
+              <b>模型原理:</b> 沸腾液体扩展蒸汽爆炸 (BLEVE) 热辐射经验球体模型<br>
+              <b>核心公式:</b> <code>D_max = 5.80 * M^(1/3)</code>, <code>T_burn = 0.45 * M^(1/3)</code><br>
+              <b>代入系数:</b> 实际闪蒸分数与液相密度参与辐射反平方比率衰减计算。
+            </div>
+            <!-- 毒气 -->
+            <div v-else-if="form.accident_type === 'heavy_gas' || form.accident_type === 'light_gas'">
+              <b>模型原理:</b> {{ displayModelName }}<br>
+              <b>核心公式:</b> <code>C(x,y,z) = (Q / (2π * u * σy * σz)) * exp(...)</code><br>
+              <b>代入系数:</b>
+              泄漏率 Q,
+              环境风速 Ux = {{ form.wind_speed }} m/s,
+              大气稳定度 = {{ form.atmospheric_stability }} 级
+            </div>
+            <!-- 核爆 -->
+            <div v-else-if="form.accident_type === 'atomic_bomb' || form.accident_type === 'hydrogen_bomb'">
+              <b>模型原理:</b> 武器级大规模杀伤效应比例缩放法则 (Scaling Laws)<br>
+              <b>核心公式:</b> <code>R_blast = C * W^(1/3)</code>, <code>R_thermal = K * (W * T_vis)^(1/2)</code><br>
+              <b>代入系数:</b>
+              当量 W = {{ form.yield_kt }} kt,
+              爆高 h = {{ form.burst_height }} m,
+              能见度系数 Tv = {{ form.thermal_visibility }}
+            </div>
+          </div>
+        </div>
+
+        <!-- 热辐射/超压曲线 -->
+        <div class="card">
+          <div class="card-header"><span class="icon">📈</span> 辐射/超压-距离曲线</div>
+          <div class="card-body">
+            <div id="chart-flux" class="chart-box"></div>
+          </div>
+        </div>
+
+        <!-- 影响范围雷达图 -->
+        <div class="card">
+          <div class="card-header"><span class="icon">🎯</span> 影响范围</div>
+          <div class="card-body">
+            <div id="chart-radar" class="chart-box"></div>
+          </div>
+        </div>
+
+        <!-- 时间线 -->
+        <div class="card">
+          <div class="card-header"><span class="icon">⏱</span> 事故发展时间线</div>
+          <div class="card-body">
+            <div id="chart-timeline" class="chart-box"></div>
+          </div>
+        </div>
+
+        <!-- AI分析结果 -->
+        <div class="card" v-if="aiResult">
+          <div class="card-header"><span class="icon">🤖</span> AI 智能分析</div>
+          <div class="card-body ai-result">
+            <div style="margin-bottom:8px">
+              <strong>风险等级: </strong>
+              <span class="risk-tag"
+                :class="{ low: aiResult.risk_level==='低', medium: aiResult.risk_level==='中', high: aiResult.risk_level==='高', critical: aiResult.risk_level==='极高' }">{{
+                aiResult.risk_level }}</span>
+              <span style="margin-left:8px;font-size:11px;color:var(--text-dim)">
+                置信度 {{ (aiResult.confidence * 100).toFixed(0) }}%
+              </span>
+            </div>
+            <p>{{ aiResult.summary }}</p>
+            <h4>应急措施</h4>
+            <ul>
+              <li v-for="m in aiResult.emergency_measures">{{ m }}</li>
+            </ul>
+            <h4>疏散建议</h4>
+            <p>{{ aiResult.evacuation_advice }}</p>
+            <h4>资源需求</h4>
+            <ul>
+              <li v-for="r in aiResult.resource_needs">{{ r }}</li>
+            </ul>
+            <h4>预防措施</h4>
+            <ul>
+              <li v-for="p in aiResult.prevention">{{ p }}</li>
+            </ul>
+            <div style="margin-top:8px;font-size:11px;color:var(--text-dim)">
+              预计处置时间: {{ aiResult.estimated_duration }}
+            </div>
+          </div>
+        </div>
+
+        <!-- AI加载中 -->
+        <div class="card" v-if="aiLoading">
+          <div class="card-header"><span class="icon">🤖</span> AI 智能分析</div>
+          <div class="card-body" style="text-align:center;padding:25px">
+            <div class="spinner" style="margin:0 auto 10px"></div>
+            <span class="ai-typing">示例地区正在分析事故场景...</span>
+          </div>
+        </div>
+      </div> <!-- main-layout end -->
+    </div> <!-- app end -->
+
+    <script src="/static/js/scene3d.js"></script>
+    <script src="/static/js/charts.js"></script>
+    <script src="/static/js/app.js"></script>
+    <script>
+      createApp(App).mount('#app');
+    </script>
+</body>
+
+</html>
